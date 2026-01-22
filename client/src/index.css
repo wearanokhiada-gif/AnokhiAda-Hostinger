@@ -168,3 +168,7 @@
     -webkit-backdrop-filter: blur(12px);
   }
 }
+
+/* Add to your global CSS - Minimal optimizations */
+
+/* Critical for performance */

@@ -40,3 +40,45 @@
 .read-the-docs {
   color: #888;
 }
+
+/* Add to your global CSS - Minimal optimizations */
+
+/* Critical for performance */
+img {
+  content-visibility: auto;
+  image-rendering: -webkit-optimize-contrast;
+}
+
+/* Prevent layout shifts */
+.aspect-square {
+  position: relative;
+}
+
+.aspect-square::before {
+  content: '';
+  display: block;
+  padding-top: 100%;
+}
+
+/* GPU acceleration for cards */
+.will-change-transform {
+  will-change: transform;
+  transform: translateZ(0);
+}
+
+/* Smooth scrolling */
+html {
+  scroll-behavior: smooth;
+}
+
+/* Optimize font rendering */
+body {
+  text-rendering: optimizeSpeed;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Remove tap highlight on mobile */
+button, a {
+  -webkit-tap-highlight-color: transparent;
+}

@@ -71,7 +71,7 @@ app.use("/auth", authRouter);
 app.use("/admin", AdminRouter);
 app.use("/api", dataRouter);
 app.use("/orders", orderRouter);
-app.use("/wishlist", wishlistRouter);
+app.use("/wishlist", wishlistRouter); 
 app.use("/cart", cartRouter);
 app.use("/notifications", notificationRouter);
 app.use("/shiprocket",ShipRocketrouter);

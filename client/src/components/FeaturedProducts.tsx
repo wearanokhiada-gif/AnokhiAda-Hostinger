@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Heart, Star, ShoppingCart, Eye, Sparkles } from "lucide-react";
+import { Heart, Star, ShoppingCart, Eye, Sparkles, Loader2 } from "lucide-react";
 import { useWishlist } from "./WishlistContext";
 import { useCart } from "./CartContext";
 import { useAuth } from "./AuthContext";
@@ -47,6 +47,112 @@ interface FeaturedProductsProps {
   loadMoreCount?: number;
 }
 
+// Image Cache
+const imageCache = new Map<string, boolean>();
+
+// Fixed Lazy Image Component - Simple and Working
+const LazyImage = React.memo(({ 
+  src, 
+  alt, 
+  className 
+}: { 
+  src: string; 
+  alt: string; 
+  className?: string;
+}) => {
+  const [isLoaded, setIsLoaded] = useState(false);
+  const [hasError, setHasError] = useState(false);
+  const imgRef = useRef<HTMLImageElement>(null);
+
+  useEffect(() => {
+    if (!src) {
+      setHasError(true);
+      return;
+    }
+
+    // Check cache first
+    if (imageCache.has(src)) {
+      setIsLoaded(true);
+      return;
+    }
+
+    // Create new image to preload
+    const img = new Image();
+    img.src = src;
+    
+    img.onload = () => {
+      imageCache.set(src, true);
+      setIsLoaded(true);
+    };
+    
+    img.onerror = () => {
+      setHasError(true);
+      setIsLoaded(true); // Even on error, mark as loaded
+    };
+
+    // Cleanup function
+    return () => {
+      img.onload = null;
+      img.onerror = null;
+    };
+  }, [src]);
+
+  return (
+    <div className="relative w-full h-full overflow-hidden">
+      {/* Loading skeleton - shows until image is fully loaded */}
+      {!isLoaded && !hasError && (
+        <div 
+          className={`absolute inset-0 bg-gradient-to-br from-purple-100/50 via-pink-50/40 to-purple-50/60 animate-pulse ${className}`}
+          style={{ 
+            animationDuration: '1.5s',
+            zIndex: 1
+          }}
+        />
+      )}
+      
+      {/* Error state */}
+      {hasError && (
+        <div 
+          className={`absolute inset-0 ${className} bg-gradient-to-br from-gray-100 to-gray-200 flex items-center justify-center`}
+          style={{ zIndex: 2 }}
+        >
+          <Eye size={24} className="text-gray-400" />
+        </div>
+      )}
+      
+      {/* Actual image - ALWAYS rendered */}
+      <img
+        ref={imgRef}
+        src={src}
+        alt={alt}
+        className={`${className} ${
+          isLoaded ? 'opacity-100' : 'opacity-0'
+        } transition-opacity duration-300 ease-out`}
+        loading="lazy"
+        decoding="async"
+        onLoad={() => {
+          if (!isLoaded) {
+            setIsLoaded(true);
+            imageCache.set(src, true);
+          }
+        }}
+        onError={() => {
+          setHasError(true);
+          setIsLoaded(true);
+        }}
+        width={300}
+        height={300}
+        style={{ 
+          zIndex: 3,
+          objectFit: 'cover'
+        }}
+      />
+    </div>
+  );
+});
+
+LazyImage.displayName = 'LazyImage';
+
 const transformProductForCart = (apiProduct: ApiProduct): CartProduct => {
   const originalPrice = Math.round(apiProduct.Product_price * 1.2);
   return {
@@ -70,20 +176,21 @@ const calcDiscount = (price: number, originalPrice: number) =>
 const RatingStars = React.memo(({ rating = 4.5 }: { rating?: number }) => {
   const rounded = Math.round(rating);
   return (
-    <div className="flex items-center gap-1 mb-1 will-change-transform">
+    <div className="flex items-center gap-0.5 mb-1">
       {Array.from({ length: 5 }).map((_, i) => (
         <Star
           key={i}
           size={10}
           fill={i < rounded ? "rgb(251 191 36)" : "none"}
           stroke={i < rounded ? "rgb(251 191 36)" : "rgb(156 163 175)"}
-          className="w-3 h-3 sm:w-3.5 sm:h-3.5"
+          className="w-3 h-3"
         />
       ))}
-      <span className="text-[8px] sm:text-[9px] md:text-[10px] text-gray-500 ml-1">({rating.toFixed(1)})</span>
+      <span className="text-[9px] text-gray-500 ml-1">({rating.toFixed(1)})</span>
     </div>
   );
 });
+RatingStars.displayName = 'RatingStars';
 
 const ProductCard = React.memo(function ProductCard({
   product,
@@ -98,33 +205,44 @@ const ProductCard = React.memo(function ProductCard({
   onAddToCart: (product: ApiProduct) => void;
   inWishlist: boolean;
 }) {
-  const originalPrice = React.useMemo(() => calcOriginal(product.Product_price), [product.Product_price]);
-  const discount = React.useMemo(
-    () => calcDiscount(product.Product_price, originalPrice),
-    [product.Product_price, originalPrice]
-  );
+  const { originalPrice, discount } = useMemo(() => {
+    const original = calcOriginal(product.Product_price);
+    const disc = calcDiscount(product.Product_price, original);
+    return { originalPrice: original, discount: disc };
+  }, [product.Product_price]);
+ 
+  const category = product.Product_category?.category || product.category || "";
+
+  const handleClick = useCallback(() => {
+    onClick(product._id);
+  }, [onClick, product._id]);
+
+  const handleAddToCart = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+    onAddToCart(product);
+  }, [onAddToCart, product]);
+
+  const handleWishlistToggle = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+    onWishlistToggle(e, product);
+  }, [onWishlistToggle, product]);
 
   return (
     <div
-      className="group bg-gradient-to-br from-white/90 via-purple-50/30 to-pink-50/40 backdrop-blur-md rounded-lg sm:rounded-xl lg:rounded-2xl border border-purple-200/40 shadow-md transition-transform duration-200 overflow-hidden flex flex-col"
-      style={{ transform: "translateZ(0)", contentVisibility: "auto", containIntrinsicSize: "410px" }}
+      className="group bg-gradient-to-br from-white/90 via-purple-50/30 to-pink-50/40 backdrop-blur-md rounded-lg sm:rounded-xl lg:rounded-2xl border border-purple-200/40 shadow-sm hover:shadow-md transition-all duration-300 overflow-hidden flex flex-col will-change-transform"
+      style={{ transform: "translateZ(0)" }}
     >
       <div
         className="relative aspect-square overflow-hidden cursor-pointer bg-gradient-to-br from-purple-100/50 via-pink-50/40 to-purple-50/60 rounded-t-lg sm:rounded-t-xl lg:rounded-t-2xl"
-        onClick={() => onClick(product._id)}
+        onClick={handleClick}
       >
-        <img
+        <LazyImage
           src={product.Product_image[0]}
           alt={product.Product_name}
-          className="w-full h-full object-cover transition-transform duration-500"
-          loading="lazy"
-          decoding="async"
-          fetchpriority="low"
-          width={600}
-          height={600}
+          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
         />
 
-        <div className="pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+        <div className="pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
           <div className="absolute inset-0 bg-gradient-to-t from-purple-900/10 via-transparent to-transparent" />
           <div className="absolute inset-0 bg-gradient-to-br from-purple-500/5 to-pink-500/5" />
         </div>
@@ -142,46 +260,42 @@ const ProductCard = React.memo(function ProductCard({
           )}
         </div>
 
-        <div className="absolute top-2 right-2 flex flex-col gap-1">
-          <Button
-            variant="secondary"
-            size="icon"
-            className={`w-7 h-7 rounded-full backdrop-blur-md border transition-colors duration-200 ${
+        <div className="absolute top-2 right-2 flex flex-col gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-300">
+          <button
+            className={`w-7 h-7 rounded-full backdrop-blur-md border flex items-center justify-center transition-colors duration-200 ${
               inWishlist
                 ? "bg-gradient-to-r from-rose-500 to-pink-500 border-rose-400/50 text-white"
                 : "bg-white/80 border-purple-200/50 text-purple-600 hover:bg-gradient-to-r hover:from-rose-500 hover:to-pink-500 hover:text-white"
             }`}
-            onClick={(e) => onWishlistToggle(e, product)}
+            onClick={handleWishlistToggle}
           >
             <Heart size={12} fill={inWishlist ? "currentColor" : "none"} />
-          </Button>
+          </button>
 
-          <Button
-            variant="secondary"
-            size="icon"
-            className="w-7 h-7 rounded-full bg-white/80 backdrop-blur-md border-purple-200/50 text-purple-600 hover:bg-gradient-to-r hover:from-purple-500 hover:to-pink-500 hover:text-white transition-colors duration-200"
+          <button
+            className="w-7 h-7 rounded-full bg-white/80 backdrop-blur-md border-purple-200/50 text-purple-600 hover:bg-gradient-to-r hover:from-purple-500 hover:to-pink-500 hover:text-white transition-colors duration-200 flex items-center justify-center"
             onClick={(e) => {
               e.stopPropagation();
-              onClick(product._id);
+              handleClick();
             }}
           >
             <Eye size={12} />
-          </Button>
+          </button>
         </div>
       </div>
 
-      <div className="p-2 sm:p-3 md:p-4 lg:p-3 xl:p-4 flex-grow flex flex-col bg-gradient-to-br from-white/60 to-purple-50/40 backdrop-blur-sm">
+      <div className="p-3 flex-grow flex flex-col bg-gradient-to-br from-white/60 to-purple-50/40 backdrop-blur-sm">
         <div className="mb-2">
           <h3
-            className="font-bold text-xs sm:text-sm md:text-base lg:text-sm xl:text-base text-gray-800 line-clamp-2 leading-tight cursor-pointer hover:text-purple-700 transition-colors mb-1 min-h-[32px]"
-            onClick={() => onClick(product._id)}
+            className="font-bold text-sm text-gray-800 line-clamp-2 leading-tight cursor-pointer hover:text-purple-700 transition-colors mb-1 min-h-[2.5rem]"
+            onClick={handleClick}
           >
             {product.Product_name}
           </h3>
           <div className="flex items-center justify-between">
-            {product.category && (
-              <span className="text-[9px] text-purple-700 bg-gradient-to-r from-purple-100/80 to-pink-100/80 px-1.5 py-0.5 rounded-full border border-purple-200/50 truncate">
-                {product.category}
+            {category && (
+              <span className="text-xs text-purple-700 bg-gradient-to-r from-purple-100/80 to-pink-100/80 px-2 py-0.5 rounded-full border border-purple-200/50 truncate">
+                {category}
               </span>
             )}
           </div>
@@ -190,93 +304,179 @@ const ProductCard = React.memo(function ProductCard({
         <div className="mt-auto">
           <RatingStars rating={product.Product_rating || 4.5} />
           <div className="flex items-center gap-1.5 mb-2">
-            <span className="text-sm sm:text-base md:text-lg lg:text-base xl:text-lg font-bold bg-gradient-to-r from-purple-700 via-purple-600 to-pink-600 bg-clip-text text-transparent">
+            <span className="text-base font-bold bg-gradient-to-r from-purple-700 via-purple-600 to-pink-600 bg-clip-text text-transparent">
               {currency(product.Product_price)}
             </span>
             {discount > 0 && (
-              <span className="text-[10px] md:text-xs text-gray-500 line-through bg-gray-100/50 px-1.5 py-0.5 rounded-full">
+              <span className="text-xs text-gray-500 line-through bg-gray-100/50 px-1.5 py-0.5 rounded-full">
                 {currency(originalPrice)}
               </span>
             )}
           </div>
 
-          <Button
-            className="w-full rounded-xl py-2 text-[10px] md:text-xs font-semibold bg-gradient-to-r from-purple-600 via-purple-500 to-pink-500 text-white hover:from-purple-700 hover:via-purple-600 hover:to-pink-600 transition-transform duration-200 border border-purple-400/20"
-            onClick={() => onAddToCart(product)}
+          <button
+            className="w-full rounded-xl py-2 text-xs font-semibold bg-gradient-to-r from-purple-600 via-purple-500 to-pink-500 text-white hover:from-purple-700 hover:via-purple-600 hover:to-pink-600 transition-all duration-200 border border-purple-400/20 flex items-center justify-center"
+            onClick={handleAddToCart}
           >
             <ShoppingCart size={12} className="mr-1" />
             Add to Cart
-          </Button>
+          </button>
         </div>
       </div>
     </div>
   );
 });
+ProductCard.displayName = 'ProductCard';
+
+// Skeleton Loader Component
+const SkeletonCard = () => (
+  <div className="group bg-gradient-to-br from-white/90 via-purple-50/30 to-pink-50/40 backdrop-blur-md rounded-lg sm:rounded-xl lg:rounded-2xl border border-purple-200/40 shadow-sm overflow-hidden flex flex-col">
+    <div className="aspect-square bg-gradient-to-br from-purple-100/50 via-pink-50/40 to-purple-50/60 rounded-t-lg sm:rounded-t-xl lg:rounded-t-2xl animate-pulse" />
+    <div className="p-3 flex-grow flex flex-col bg-gradient-to-br from-white/60 to-purple-50/40 backdrop-blur-sm">
+      <div className="mb-2">
+        <div className="h-4 bg-gradient-to-r from-gray-200 to-gray-300 rounded mb-2" />
+        <div className="h-3 bg-gray-200 rounded w-3/4" />
+      </div>
+      <div className="mt-auto space-y-2">
+        <div className="h-3 bg-gray-200 rounded w-1/2" />
+        <div className="h-4 bg-gradient-to-r from-purple-200 to-pink-200 rounded w-3/4" />
+        <div className="h-9 bg-gray-200 rounded mt-2" />
+      </div>
+    </div>
+  </div>
+);
 
 const FeaturedProducts: React.FC<FeaturedProductsProps> = ({
   className = "",
-  initialLimit = 10,
-  loadMoreCount = 10,
+  initialLimit = 12,
+  loadMoreCount = 12,
 }) => {
   const [products, setProducts] = useState<ApiProduct[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
   const [hasMore, setHasMore] = useState<boolean>(true);
+  const [page, setPage] = useState<number>(0);
   const [totalProducts, setTotalProducts] = useState<number>(0);
-
+  
   const { toggleWishlist, isInWishlist } = useWishlist();
   const { addToCart } = useCart();
   const { user } = useAuth();
   const navigate = useNavigate();
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
 
-  const fetchProducts = useCallback(
-    async (limit: number, skip: number = 0, append: boolean = false): Promise<void> => {
-      try {
-        append ? setLoadingMore(true) : setLoading(true);
-        const res: AxiosResponse<ProductsApiResponse> = await axios.get(
-          `${API_URL}/api/getproducts?limit=${limit}&skip=${skip}`,
-          { timeout: 10000 }
-        );
-        const incoming = res.data.products || [];
+  // Optimized fetch with caching
+  const fetchProducts = useCallback(async (pageNum: number, isLoadMore: boolean = false) => {
+    try {
+      if (!isLoadMore) {
+        setLoading(true);
+      } else {
+        setLoadingMore(true);
+      }
 
-        setProducts((prev) => {
-          const map = new Map(prev.map((p) => [p._id, p]));
-          for (const p of incoming) map.set(p._id, p);
-          return append ? Array.from(map.values()) : incoming;
-        });
+      // Cancel previous request
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
 
-        if (typeof res.data.totalProducts === "number") {
-          setTotalProducts(res.data.totalProducts);
-          const estimated = (append ? products.length : 0) + incoming.length;
-          setHasMore(estimated < res.data.totalProducts);
-        } else {
-          const hasMoreProducts = incoming.length === limit;
-          setHasMore(hasMoreProducts);
-          setTotalProducts((append ? products.length : 0) + incoming.length + (hasMoreProducts ? 1 : 0));
+      abortControllerRef.current = new AbortController();
+
+      const skip = pageNum * initialLimit;
+      const res: AxiosResponse<ProductsApiResponse> = await axios.get(
+        `${API_URL}/api/getproducts`,
+        {
+          params: { 
+            limit: isLoadMore ? loadMoreCount : initialLimit, 
+            skip,
+            fields: '_id,Product_name,Product_price,Product_image,Product_rating,isNew,Product_category,Product_available'
+          },
+          signal: abortControllerRef.current.signal,
+          timeout: 5000,
         }
-      } catch (err) {
-        console.error("Error loading products:", err);
+      );
+
+      const incoming = res.data.products || [];
+
+      setProducts(prev => {
+        if (isLoadMore) {
+          const combined = [...prev, ...incoming];
+          // Remove duplicates
+          const uniqueIds = new Set(combined.map(p => p._id));
+          return Array.from(uniqueIds).map(id => 
+            combined.find(p => p._id === id)!
+          );
+        }
+        return incoming;
+      });
+
+      if (typeof res.data.totalProducts === "number") {
+        setTotalProducts(res.data.totalProducts);
+      }
+
+      setHasMore(incoming.length === (isLoadMore ? loadMoreCount : initialLimit));
+      
+      if (isLoadMore) {
+        setPage(prev => prev + 1);
+      }
+
+    } catch (err: any) {
+      if (axios.isCancel(err)) {
+        return; // Request was cancelled
+      }
+      console.error("Error loading products:", err);
+      if (!isLoadMore) {
         toast({
           title: "Error",
           description: "Failed to load products. Please try again.",
           variant: "destructive",
         });
-      } finally {
-        setLoading(false);
-        setLoadingMore(false);
       }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    []
-  );
+    } finally {
+      setLoading(false);
+      setLoadingMore(false);
+    }
+  }, [initialLimit, loadMoreCount]);
 
+  // Initial load
   useEffect(() => {
-    fetchProducts(initialLimit, 0, false);
-  }, [initialLimit, fetchProducts]);
+    fetchProducts(0, false);
+    
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+    };
+  }, [fetchProducts]);
 
-  const handleLoadMore = useCallback((): void => {
-    fetchProducts(loadMoreCount, products.length, true);
-  }, [fetchProducts, loadMoreCount, products.length]);
+  // Handle load more with intersection observer
+  useEffect(() => {
+    if (!hasMore || loadingMore) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting) {
+          handleLoadMore();
+        }
+      },
+      { rootMargin: '200px' }
+    );
+
+    const loadMoreTrigger = document.getElementById('load-more-trigger');
+    if (loadMoreTrigger) {
+      observer.observe(loadMoreTrigger);
+    }
+
+    return () => {
+      if (loadMoreTrigger) {
+        observer.unobserve(loadMoreTrigger);
+      }
+    };
+  }, [hasMore, loadingMore]);
+
+  const handleLoadMore = useCallback(() => {
+    if (!hasMore || loadingMore) return;
+    fetchProducts(page + 1, true);
+  }, [fetchProducts, hasMore, loadingMore, page]);
 
   const handleWishlistToggle = useCallback(
     (e: React.MouseEvent, product: ApiProduct): void => {
@@ -297,10 +497,8 @@ const FeaturedProducts: React.FC<FeaturedProductsProps> = ({
 
       toast({
         title: wasInWishlist ? "Removed from wishlist" : "Added to wishlist",
-        description: wasInWishlist
-          ? `${product.Product_name} removed from your wishlist`
-          : `${product.Product_name} added to your wishlist`,
-        duration: 1600,
+        description: `${product.Product_name} ${wasInWishlist ? 'removed from' : 'added to'} your wishlist`,
+        duration: 1500,
       });
     },
     [isInWishlist, navigate, toggleWishlist, user]
@@ -314,7 +512,7 @@ const FeaturedProducts: React.FC<FeaturedProductsProps> = ({
       toast({
         title: "Added to cart",
         description: `${product.Product_name} has been added to your cart`,
-        duration: 2000,
+        duration: 1500,
       });
     },
     [addToCart, navigate, user]
@@ -328,33 +526,21 @@ const FeaturedProducts: React.FC<FeaturedProductsProps> = ({
   );
 
   const visibleProducts = useMemo(
-    () => products.filter((p) => p.Product_available),
+    () => products.filter((p) => p.Product_available !== false),
     [products]
   );
 
-  const remainingProducts = Math.max(0, totalProducts - products.length);
-  const productsToLoad = hasMore
-    ? remainingProducts > 0
-      ? Math.min(loadMoreCount, remainingProducts)
-      : loadMoreCount
-    : 0;
-
-  if (loading) {
+  if (loading && products.length === 0) {
     return (
-      <section className={`py-8 sm:py-16 ${className}`}>
-        <div className="container mx-auto px-3 sm:px-4 lg:px-6">
-          <div className="text-center mb-8 sm:mb-12">
-            <div className="h-6 sm:h-8 bg-gradient-to-r from-purple-200 to-pink-200 rounded-full animate-pulse mx-auto mb-4 max-w-xs"></div>
-            <div className="h-3 sm:h-4 bg-purple-100 rounded animate-pulse mx-auto max-w-md"></div>
+      <section className={`py-8 sm:py-12 ${className}`}>
+        <div className="container mx-auto px-4">
+          <div className="text-center mb-8">
+            <div className="h-8 bg-gradient-to-r from-purple-200 to-pink-200 rounded-full max-w-xs mx-auto mb-4" />
+            <div className="h-4 bg-purple-100 rounded max-w-md mx-auto" />
           </div>
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-            {Array.from({ length: 10 }).map((_, index) => (
-              <div key={index} className="bg-white rounded-xl p-3 shadow-lg animate-pulse">
-                <div className="aspect-square bg-gradient-to-br from-purple-100 to-pink-100 rounded-xl mb-3"></div>
-                <div className="h-3 bg-purple-100 rounded mb-2"></div>
-                <div className="h-4 bg-gradient-to-r from-purple-200 to-pink-200 rounded mb-3"></div>
-                <div className="h-8 bg-purple-100 rounded-lg"></div>
-              </div>
+            {Array.from({ length: initialLimit }).map((_, i) => (
+              <SkeletonCard key={i} />
             ))}
           </div>
         </div>
@@ -362,11 +548,11 @@ const FeaturedProducts: React.FC<FeaturedProductsProps> = ({
     );
   }
 
-  if (!visibleProducts.length) {
+  if (!visibleProducts.length && !loading) {
     return (
-      <section className={`py-8 sm:py-16 ${className}`}>
-        <div className="container mx-auto px-3 sm:px-4 lg:px-6 text-center">
-          <div className="bg-gradient-to-br from-purple-50 to-pink-50 rounded-3xl p-12">
+      <section className={`py-8 sm:py-12 ${className}`}>
+        <div className="container mx-auto px-4 text-center">
+          <div className="bg-gradient-to-br from-purple-50 to-pink-50 rounded-3xl p-12 max-w-md mx-auto">
             <Sparkles className="w-16 h-16 text-purple-400 mx-auto mb-4" />
             <h3 className="text-2xl font-bold text-gray-800 mb-2">No Products Available</h3>
             <p className="text-base text-gray-600">Check back soon for our latest collections!</p>
@@ -377,20 +563,23 @@ const FeaturedProducts: React.FC<FeaturedProductsProps> = ({
   }
 
   return (
-    <section className={`py-8 sm:py-12 bg-gradient-to-br from-purple-100/60 via-purple-50/40 to-pink-100/50 ${className}`}>
-      <div className="container mx-auto px-3 sm:px-4 lg:px-6">
-        <div className="text-center mb-6 sm:mb-8">
-          <h2 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold bg-gradient-to-r from-purple-600 via-pink-600 to-purple-800 bg-clip-text text-transparent mb-3 sm:mb-4 leading-tight px-2">
+    <section 
+      ref={containerRef}
+      className={`py-8 sm:py-12 bg-gradient-to-br from-purple-100/60 via-purple-50/40 to-pink-100/50 ${className}`}
+    >
+      <div className="container mx-auto px-4">
+        <div className="text-center mb-8">
+          <h2 className="text-2xl sm:text-3xl md:text-4xl font-bold bg-gradient-to-r from-purple-600 via-pink-600 to-purple-800 bg-clip-text text-transparent mb-2">
             New Arrivals
           </h2>
           {totalProducts > 0 && (
-            <p className="text-xs sm:text-sm text-purple-600 px-2">
-              Showing {visibleProducts.length} {totalProducts > products.length ? `of ${totalProducts}` : ""} products
+            <p className="text-sm text-purple-600">
+              Showing {visibleProducts.length} of {totalProducts} products
             </p>
           )}
         </div>
 
-        {/* Responsive grid: 2 on mobile, 3 md, 4 lg, 5 xl */}
+        {/* Products Grid */}
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
           {visibleProducts.map((product) => (
             <ProductCard
@@ -402,35 +591,44 @@ const FeaturedProducts: React.FC<FeaturedProductsProps> = ({
               inWishlist={isInWishlist(product._id)}
             />
           ))}
+          
+          {/* Skeleton for loading more */}
+          {loadingMore && Array.from({ length: loadMoreCount }).map((_, i) => (
+            <SkeletonCard key={`skeleton-${i}`} />
+          ))}
         </div>
 
-        {hasMore && (
-          <div className="text-center px-3 mt-10">
+        {/* Load More Trigger (for auto-load) */}
+        <div id="load-more-trigger" className="h-10" />
+
+        {/* Manual Load More Button */}
+        {hasMore && !loadingMore && (
+          <div className="text-center mt-10">
             <Button
               variant="outline"
               size="lg"
-              className="rounded-full px-12 py-6 border-2 border-purple-200 bg-white/50 backdrop-blur-sm text-purple-700 font-semibold hover:bg-gradient-to-r hover:from-purple-500 hover:to-pink-500 hover:text-white transition-transform duration-200 disabled:opacity-50"
+              className="rounded-full px-12 py-6 border-2 border-purple-200 bg-white/50 backdrop-blur-sm text-purple-700 font-semibold hover:bg-gradient-to-r hover:from-purple-500 hover:to-pink-500 hover:text-white transition-transform duration-200"
               onClick={handleLoadMore}
-              disabled={loadingMore}
             >
-              {loadingMore ? (
-                <>
-                  <div className="w-5 h-5 border-2 border-purple-300 border-t-purple-600 rounded-full animate-spin mr-2" />
-                  Loading...
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-5 h-5 mr-2" />
-                  View {Math.max(0, Math.min(loadMoreCount, Math.max(0, totalProducts - products.length)))} More Product
-                  {Math.max(0, Math.min(loadMoreCount, Math.max(0, totalProducts - products.length))) !== 1 ? "s" : ""}
-                </>
-              )}
+              <Sparkles className="w-5 h-5 mr-2" />
+              Load More Products
             </Button>
           </div>
         )}
 
+        {/* Loading More Indicator */}
+        {loadingMore && (
+          <div className="text-center mt-10">
+            <div className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-gradient-to-r from-purple-100 to-pink-100">
+              <Loader2 className="w-5 h-5 animate-spin text-purple-600" />
+              <span className="text-purple-700 font-medium">Loading more products...</span>
+            </div>
+          </div>
+        )}
+
+        {/* End of Results */}
         {!hasMore && products.length > initialLimit && (
-          <div className="text-center px-3 mt-6">
+          <div className="text-center mt-10">
             <div className="inline-flex items-center gap-2 bg-gradient-to-r from-purple-100 to-pink-100 text-purple-700 px-6 py-3 rounded-full text-sm font-semibold">
               <Sparkles className="w-4 h-4" />
               You've seen all our amazing products!
@@ -442,4 +640,4 @@ const FeaturedProducts: React.FC<FeaturedProductsProps> = ({
   );
 };
 
-export default FeaturedProducts;
+export default React.memo(FeaturedProducts);

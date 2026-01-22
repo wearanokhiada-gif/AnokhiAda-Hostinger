@@ -1,4 +1,3 @@
-
 import React, { createContext, useContext, useEffect, useState } from "react";
 
 const API_URL = import.meta.env.VITE_REACT_APP_API_URL || "http://localhost:3000";
@@ -6,8 +5,9 @@ const API_URL = import.meta.env.VITE_REACT_APP_API_URL || "http://localhost:3000
 interface AuthContextType {
   user: any | null;
   isAuthenticated: boolean;
+  loading: boolean; // ✅ ADD THIS
   login: (credentials: any) => Promise<{ success: boolean; user?: any; error?: string }>;
-  loginWithData: (userObj: any, token?: string) => void; // For direct login (signup)
+  loginWithData: (userObj: any, token?: string) => void;
   logout: () => void;
   updateUser: (userObj: any) => void;
 }
@@ -15,6 +15,7 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType>({
   user: null,
   isAuthenticated: false,
+  loading: true, // ✅ DEFAULT TO TRUE
   login: async () => ({ success: false }),
   loginWithData: () => {},
   logout: () => {},
@@ -23,12 +24,13 @@ const AuthContext = createContext<AuthContextType>({
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<any>(null);
+  const [loading, setLoading] = useState(true); // ✅ ADD LOADING STATE
 
   // Load user from localStorage on mount
   useEffect(() => {
     const initializeAuth = () => {
       try {
-        // Try to load from localStorage - check both storage keys
+        setLoading(true); // ✅ START LOADING
         const storedUser = localStorage.getItem('user');
         const storedToken = localStorage.getItem('user_token') || localStorage.getItem('token');
         const adminUser = localStorage.getItem('admin_user');
@@ -46,68 +48,63 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
         
         if (userData) {
-          // Ensure user has token property
           if (userToken && !userData.token) {
             userData.token = userToken;
           }
-          
           setUser(userData);
-    
         }
       } catch (error) {
         console.error('❌ Error initializing auth:', error);
-        // Clear invalid data
         localStorage.removeItem('user');
         localStorage.removeItem('user_token');
         localStorage.removeItem('token');
         localStorage.removeItem('admin_user');
         localStorage.removeItem('admin_token');
+        setUser(null);
+      } finally {
+        setLoading(false); // ✅ STOP LOADING
       }
     };
 
     initializeAuth();
 
-    // Listen for storage events (multi-tab sync)
     const onStorage = (e: StorageEvent) => {
-  // ✅ Listen for ALL relevant storage keys
-  if (['user', 'admin_user', 'user_token', 'admin_token', 'token'].includes(e.key)) {
-    const stored = localStorage.getItem("user") || localStorage.getItem("admin_user");
-    
-    if (stored) {
-      try {
-        const userData = JSON.parse(stored);
-        // ✅ Get appropriate token based on what's available
-        const token = localStorage.getItem('admin_token') || 
-                     localStorage.getItem('user_token') || 
-                     localStorage.getItem('token');
+      if (['user', 'admin_user', 'user_token', 'admin_token', 'token'].includes(e.key)) {
+        const stored = localStorage.getItem("user") || localStorage.getItem("admin_user");
         
-        if (token && !userData.token) {
-          userData.token = token;
+        if (stored) {
+          try {
+            const userData = JSON.parse(stored);
+            const token = localStorage.getItem('admin_token') || 
+                         localStorage.getItem('user_token') || 
+                         localStorage.getItem('token');
+            
+            if (token && !userData.token) {
+              userData.token = token;
+            }
+            setUser(userData);
+          } catch (error) {
+            console.error('Error parsing stored user data:', error);
+            setUser(null);
+          }
+        } else {
+          setUser(null);
         }
-        setUser(userData);
-      } catch (error) {
-        console.error('Error parsing stored user data:', error);
-        setUser(null);
       }
-    } else {
-      setUser(null);
-    }
-  }
-};
+    };
     
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
-  // Regular email/password login
   const login = async (credentials: any) => {
     try {
-      
+      setLoading(true); // ✅ START LOADING
       const response = await fetch(`${API_URL}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(credentials),
-        credentials: 'include', // Important for cookies
+        credentials: 'include',
       });
 
       if (!response.ok) {
@@ -116,36 +113,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       const data = await response.json();
-
-      // ✅ FIXED: Your backend returns { reply: {...}, accessToken: "...", message: "..." }
       const userWithToken = {
-        ...data.reply, // ✅ Use data.reply instead of data.user
+        ...data.reply,
         token: data.accessToken
       };
 
       setUser(userWithToken);
       
-      // ✅ FIXED: Store with consistent key names
       if (userWithToken.role === 'admin') {
         localStorage.setItem('admin_user', JSON.stringify(userWithToken));
         localStorage.setItem('admin_token', data.accessToken);
       } else {
         localStorage.setItem('user', JSON.stringify(userWithToken));
-        localStorage.setItem('user_token', data.accessToken); // ✅ Use user_token for consistency
+        localStorage.setItem('user_token', data.accessToken);
       }
       
-     
       return { success: true, user: userWithToken };
     } catch (error) {
       console.error('❌ Login error:', error);
       return { success: false, error: error.message };
+    } finally {
+      setLoading(false); // ✅ STOP LOADING
     }
   };
 
-  // For direct user data login (used by signup flow)
   const loginWithData = (userObj: any, token?: string) => {
-
-    
+    setLoading(true); // ✅ START LOADING
     const userWithToken = {
       ...userObj,
       token: token || userObj.token
@@ -153,7 +146,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     setUser(userWithToken);
     
-    // ✅ FIXED: Store with consistent key names based on role
     if (userWithToken.role === 'admin') {
       localStorage.setItem('admin_user', JSON.stringify(userWithToken));
       if (token) {
@@ -162,13 +154,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } else {
       localStorage.setItem('user', JSON.stringify(userWithToken));
       if (token) {
-        localStorage.setItem('user_token', token); // ✅ Consistent with signup
+        localStorage.setItem('user_token', token);
       }
     }
+    setLoading(false); // ✅ STOP LOADING
   };
 
   const updateUser = (userObj: any) => {
-    // Preserve existing token if not provided
     const updatedUser = {
       ...userObj,
       token: userObj.token || user?.token
@@ -176,7 +168,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     
     setUser(updatedUser);
     
-    // Store in appropriate location based on role
     if (updatedUser.role === 'admin') {
       localStorage.setItem('admin_user', JSON.stringify(updatedUser));
     } else {
@@ -185,38 +176,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = async () => {
-  
-  try {
-    const response = await fetch(`${API_URL}/auth/logout`, {
-      method: 'POST',
-      credentials: 'include',
-    });
-    if (!response.ok && response.status !== 401) {
-      // Only log error if it's not 401 which we treat as acceptable
-      console.error('Logout API returned error:', response.status);
+    setLoading(true); // ✅ START LOADING
+    try {
+      const response = await fetch(`${API_URL}/auth/logout`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+      if (!response.ok && response.status !== 401) {
+        console.error('Logout API returned error:', response.status);
+      }
+    } catch (error) {
+      console.error('Logout API error:', error);
     }
-  } catch (error) {
-    console.error('Logout API error:', error);
-    // Continue logout anyway
-  }
 
-  // Clear all local sensitive info / state
-  setUser(null);
-  localStorage.removeItem("user");
-  localStorage.removeItem("user_token");
-  localStorage.removeItem("token");
-  localStorage.removeItem("admin_user");
-  localStorage.removeItem("admin_token");
-};
+    setUser(null);
+    localStorage.removeItem("user");
+    localStorage.removeItem("user_token");
+    localStorage.removeItem("token");
+    localStorage.removeItem("admin_user");
+    localStorage.removeItem("admin_token");
+    setLoading(false); // ✅ STOP LOADING
+  };
 
-
-  // isAuthenticated is true if user exists and has a token
   const isAuthenticated = Boolean(user && user.token);
 
   return (
     <AuthContext.Provider value={{ 
       user, 
       isAuthenticated, 
+      loading, // ✅ EXPORT LOADING STATE
       login, 
       loginWithData, 
       logout, 
