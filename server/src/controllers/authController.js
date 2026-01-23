@@ -13,7 +13,6 @@ const { generateAccessToken, generateRefreshToken } = require("../utils/token");
 
 const register = async (req, res) => {
   try {
-    validate(req.body);
 
     const { firstName, email, password, confirmPassword } = req.body;
 
